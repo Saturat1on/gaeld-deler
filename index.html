@@ -31,6 +31,10 @@
             box-sizing: border-box;
         }
 
+        html {
+            scroll-behavior: smooth;
+        }
+
         body {
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
             background: linear-gradient(135deg, var(--bg-gradient-start) 0%, var(--bg-gradient-end) 100%);
@@ -144,6 +148,41 @@
             transform: translateY(0);
         }
 
+        /* BACKUP SEKTION */
+        .backup-section {
+            background: #fff8e1;
+            border: 1px dashed #ffb300;
+            padding: 15px;
+            border-radius: 15px;
+            margin-bottom: 20px;
+        }
+
+        .backup-title {
+            color: #8a6d00;
+            font-weight: 600;
+            font-size: 0.95em;
+            margin-bottom: 10px;
+            text-align: center;
+        }
+
+        .backup-buttons {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+
+        .btn-backup {
+            background: #ffb300;
+            font-size: 14px;
+            padding: 10px;
+        }
+
+        .btn-import {
+            background: #2196F3;
+            font-size: 14px;
+            padding: 10px;
+        }
+
         /* PERSON CARD STYLING */
         .person-card {
             background: white;
@@ -152,6 +191,7 @@
             box-shadow: 0 4px 6px rgba(0,0,0,0.1);
             overflow: hidden;
             transition: box-shadow 0.3s;
+            scroll-margin-top: 15px;
         }
 
         .person-card:hover {
@@ -205,7 +245,7 @@
         }
 
         .person-content.active {
-            max-height: 2000px;
+            max-height: 10000px;
         }
 
         .person-inner {
@@ -419,6 +459,16 @@
             <button class="btn" onclick="addPerson()">➕ Tilføj Person</button>
         </div>
 
+        <!-- BACKUP SEKTION -->
+        <div class="backup-section">
+            <div class="backup-title">🛡️ Sikkerhedskopi af dine data</div>
+            <div class="backup-buttons">
+                <button class="btn btn-backup" onclick="exportData()">💾 Gem Backup</button>
+                <button class="btn btn-import" onclick="document.getElementById('importFile').click()">📥 Indlæs Backup</button>
+            </div>
+            <input type="file" id="importFile" accept=".json,application/json" style="display:none" onchange="importData(event)">
+        </div>
+
         <!-- PERSONER LISTE -->
         <div id="peopleContainer"></div>
     </div>
@@ -523,6 +573,69 @@
             }
         }
 
+        /* BACKUP: EKSPORT */
+        function exportData() {
+            if (people.length === 0) {
+                alert('⚠️ Der er ingen data at gemme endnu');
+                return;
+            }
+            const dataStr = JSON.stringify(people, null, 2);
+            const blob = new Blob([dataStr], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            const dato = new Date().toISOString().slice(0, 10);
+            a.href = url;
+            a.download = `gaeldsapp-backup-${dato}.json`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        /* BACKUP: IMPORT */
+        function importData(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const imported = JSON.parse(e.target.result);
+                    if (!Array.isArray(imported)) {
+                        throw new Error('Ikke et gyldigt backup-format');
+                    }
+                    // Grundlæggende validering af hver person
+                    const cleaned = imported.map(p => ({
+                        name: String(p.name || '').trim(),
+                        phone: String(p.phone || ''),
+                        balance: parseFloat(p.balance) || 0,
+                        history: Array.isArray(p.history) ? p.history : []
+                    })).filter(p => p.name !== '');
+
+                    if (cleaned.length === 0) {
+                        throw new Error('Ingen gyldige personer i filen');
+                    }
+
+                    if (people.length > 0) {
+                        const ok = confirm(`Filen indeholder ${cleaned.length} personer.\n\nVil du ERSTATTE dine nuværende ${people.length} personer?\n\n(Vælg Annuller for at beholde dine nuværende data)`);
+                        if (!ok) return;
+                    }
+
+                    people = cleaned;
+                    openAccordionIndex = null;
+                    saveData();
+                    renderPeople();
+                    updateTotal();
+                    alert(`✅ ${cleaned.length} personer er blevet indlæst fra backup`);
+                } catch (err) {
+                    alert('⚠️ Kunne ikke læse filen. Er du sikker på, at det er en backup fra denne app?');
+                }
+            };
+            reader.readAsText(file);
+            // Nulstil input, så samme fil kan vælges igen senere
+            event.target.value = '';
+        }
+
         function addPerson() {
             const name = document.getElementById('personName').value.trim();
             const phone = document.getElementById('personPhone').value.trim();
@@ -563,7 +676,6 @@
 
         function renderPeople() {
             const container = document.getElementById('peopleContainer');
-            const totalSection = document.getElementById('totalSection');
             
             updateTotal();
 
@@ -586,7 +698,7 @@
                 const clearButtonClass = isPositive ? 'btn-paid' : 'btn-cleared';
 
                 return `
-                    <div class="person-card" data-balance-type="${balanceType}">
+                    <div class="person-card" id="person-card-${index}" data-balance-type="${balanceType}">
                         <div class="person-header" onclick="togglePerson(${index})">
                             <div class="person-info">
                                 <h3>👤 ${person.name}</h3>
@@ -635,12 +747,19 @@
         }
 
         function togglePerson(index) {
-            if (openAccordionIndex === index) {
-                openAccordionIndex = null;
-            } else {
-                openAccordionIndex = index;
-            }
+            const wasOpen = openAccordionIndex === index;
+            openAccordionIndex = wasOpen ? null : index;
             renderPeople();
+
+            // Scroll automatisk kortet i fokus, når det foldes ud
+            if (!wasOpen) {
+                setTimeout(() => {
+                    const card = document.getElementById(`person-card-${index}`);
+                    if (card) {
+                        card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }
+                }, 50);
+            }
         }
 
         function openTransactionModal(index) {
@@ -762,6 +881,8 @@
                 people.splice(index, 1);
                 if (openAccordionIndex === index) {
                     openAccordionIndex = null;
+                } else if (openAccordionIndex > index) {
+                    openAccordionIndex--;
                 }
                 saveData();
                 renderPeople();
